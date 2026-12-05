@@ -2,6 +2,11 @@
 // a three-layer starfield, nebulae, an asteroid belt, the station, the derelict
 // hull, and one procedural painter per world kind. A fixed seed keeps every
 // render identical, so the game looks the same on every load.
+//
+// Round-2 art direction (deep dive §2/§4): one light direction for the whole
+// system (the star, top-right), so every planet has a lit limb on the star
+// side, a real terminator, and an atmosphere rim. Nebulae are a complement at
+// 8–14% alpha, never the centerpiece. Space stays dark.
 'use strict';
 
 function mulberry32(seed) {
@@ -30,13 +35,16 @@ const STARS = [];
     });
   }
 })();
+// The eight brightest stars get diffraction spikes; the rest stay plain dots.
+const SPIKE_STARS = STARS.filter((s) => s.r >= 1.9)
+  .sort((a, b) => b.r - a.r).slice(0, 8);
 
-// --- nebulae: big soft gradients with denser cores, painted first so the map sits on them.
+// --- nebulae: three big soft fields at low alpha, behind everything.
+// Teal, magenta, amber — complements, never competing with the planets.
 const NEBULAE = [
-  { x: 240, y: 130, r: 330, c1: 'rgba(88,60,180,0.34)', c2: 'rgba(88,60,180,0)' },
-  { x: 1050, y: 120, r: 300, c1: 'rgba(24,120,130,0.30)', c2: 'rgba(24,120,130,0)' },
-  { x: 700, y: 620, r: 360, c1: 'rgba(170,70,40,0.26)', c2: 'rgba(170,70,40,0)' },
-  { x: 1120, y: 520, r: 210, c1: 'rgba(120,40,110,0.28)', c2: 'rgba(120,40,110,0)' },
+  { x: 300, y: 150, r: 360, c1: 'rgba(29,233,182,0.12)', c2: 'rgba(29,233,182,0)' },
+  { x: 1050, y: 500, r: 330, c1: 'rgba(232,121,249,0.10)', c2: 'rgba(232,121,249,0)' },
+  { x: 700, y: 620, r: 340, c1: 'rgba(245,158,11,0.12)', c2: 'rgba(245,158,11,0)' },
 ];
 
 // --- asteroid belt: a diagonal band of irregular rocks between Thessa and Karg.
@@ -56,7 +64,11 @@ const ROCKS = [];
 })();
 
 function drawBackground(ctx, t) {
-  ctx.fillStyle = '#04060d';
+  // Deep space: a vertical gradient, never pure black.
+  const bg = ctx.createLinearGradient(0, 0, 0, 720);
+  bg.addColorStop(0, '#05060f');
+  bg.addColorStop(1, '#0b1030');
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 1280, 720);
   // Nebulae first.
   for (const n of NEBULAE) {
@@ -89,9 +101,8 @@ function drawBackground(ctx, t) {
     ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
   }
   ctx.globalAlpha = 1;
-  // A few bright stars with a cross flare.
-  for (const s of STARS) {
-    if (s.r < 1.9) continue;
+  // Diffraction spikes on the eight brightest stars only.
+  for (const s of SPIKE_STARS) {
     ctx.globalAlpha = s.a * 0.5;
     ctx.strokeStyle = s.tint;
     ctx.lineWidth = 1;
@@ -161,6 +172,10 @@ function paintDesert(ctx, w, r) {
     ctx.fillStyle = 'rgba(240,163,92,0.4)';
     ctx.beginPath(); ctx.arc(Math.cos(a) * d - rr * 0.3, Math.sin(a) * d - rr * 0.3, rr * 0.55, 0, Math.PI * 2); ctx.fill();
   }
+  // Dust haze at the lit limb.
+  ctx.strokeStyle = 'rgba(232,165,107,0.4)';
+  ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.94, -1.2, -0.2); ctx.stroke();
 }
 function paintOcean(ctx, w, r) {
   const g = ctx.createLinearGradient(-r, -r, r, r);
@@ -177,13 +192,23 @@ function paintOcean(ctx, w, r) {
   // Polar cap.
   ctx.fillStyle = 'rgba(240,248,255,0.9)';
   ctx.beginPath(); ctx.ellipse(0, -r * 0.86, r * 0.62, r * 0.2, 0, 0, Math.PI * 2); ctx.fill();
+  // Specular glint near the light (top-right).
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.beginPath(); ctx.ellipse(r * 0.45, -r * 0.5, r * 0.22, r * 0.1, -0.6, 0, Math.PI * 2); ctx.fill();
 }
 function paintRinged(ctx, w, r) {
-  const g = ctx.createLinearGradient(0, -r, 0, r);
-  g.addColorStop(0, w.light); g.addColorStop(0.45, w.base); g.addColorStop(0.55, '#8a6a33'); g.addColorStop(1, w.dark);
-  ctx.fillStyle = g; ctx.fillRect(-r, -r, r * 2, r * 2);
-  ctx.fillStyle = 'rgba(238,212,154,0.35)';
-  for (let i = 0; i < 4; i++) ctx.fillRect(-r, -r * 0.5 + i * r * 0.32, r * 2, r * 0.09);
+  // Sine-warped horizontal bands in the Karg palette.
+  const bands = ['#d9b380', '#b98d54', '#e8d5a8', '#8a6a3f', '#d9b380'];
+  for (let i = 0; i < 5; i++) {
+    const y0 = -r + (i * 2 * r) / 5;
+    ctx.fillStyle = bands[i];
+    ctx.beginPath();
+    ctx.moveTo(-r, y0);
+    for (let x = -r; x <= r; x += 8) ctx.lineTo(x, y0 + Math.sin(x * 0.045 + i * 1.7) * 3);
+    ctx.lineTo(r, y0 + r * 0.4);
+    for (let x = r; x >= -r; x -= 8) ctx.lineTo(x, y0 + r * 0.4 + Math.sin(x * 0.045 + i * 1.7) * 3);
+    ctx.closePath(); ctx.fill();
+  }
   // Storm eye.
   ctx.fillStyle = 'rgba(255,220,160,0.8)';
   ctx.beginPath(); ctx.ellipse(r * 0.3, r * 0.28, r * 0.2, r * 0.1, 0, 0, Math.PI * 2); ctx.fill();
@@ -192,8 +217,8 @@ function paintIce(ctx, w, r) {
   const g = ctx.createLinearGradient(-r, -r, r, r);
   g.addColorStop(0, w.light); g.addColorStop(1, w.base);
   ctx.fillStyle = g; ctx.fillRect(-r, -r, r * 2, r * 2);
-  // Cracks glowing from below.
-  ctx.strokeStyle = 'rgba(70,140,190,0.85)';
+  // Red-brown crack web (Europa reference), glowing from below.
+  ctx.strokeStyle = 'rgba(138,90,59,0.9)';
   ctx.lineWidth = 2;
   const cr = mulberry32(23);
   for (let i = 0; i < 7; i++) {
@@ -208,19 +233,28 @@ function paintIce(ctx, w, r) {
 }
 function paintVolcanic(ctx, w, r) {
   ctx.fillStyle = w.base; ctx.fillRect(-r, -r, r * 2, r * 2);
-  // Lava cracks, glowing.
-  ctx.strokeStyle = '#ff7a2e';
-  ctx.lineWidth = 2.5;
-  ctx.shadowColor = '#ff5a00';
-  ctx.shadowBlur = 8;
+  // Lava glow on the night side (bottom-left), under the fissures.
+  const lg = ctx.createRadialGradient(-r * 0.45, r * 0.45, 0, -r * 0.45, r * 0.45, r * 0.55);
+  lg.addColorStop(0, 'rgba(255,90,31,0.35)');
+  lg.addColorStop(1, 'rgba(255,90,31,0)');
+  ctx.fillStyle = lg; ctx.fillRect(-r, -r, r * 2, r * 2);
+  // Glowing fissures: wide hot-orange stroke with bloom, thin yellow core.
   const cr = mulberry32(47);
   for (let i = 0; i < 8; i++) {
     const y = -r * 0.8 + i * r * 0.22;
+    const pts = [[-r * 0.9, y], [-r * 0.2, y + (cr() - 0.5) * 16], [r * 0.4, y + (cr() - 0.5) * 16], [r * 0.95, y + (cr() - 0.5) * 10]];
+    ctx.strokeStyle = '#ff5a1f';
+    ctx.lineWidth = 4;
+    ctx.shadowColor = '#ff5a00';
+    ctx.shadowBlur = 10;
     ctx.beginPath();
-    ctx.moveTo(-r * 0.9, y);
-    ctx.lineTo(-r * 0.2, y + (cr() - 0.5) * 16);
-    ctx.lineTo(r * 0.4, y + (cr() - 0.5) * 16);
-    ctx.lineTo(r * 0.95, y + (cr() - 0.5) * 10);
+    pts.forEach((p, j) => { if (j === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]); });
+    ctx.stroke();
+    ctx.strokeStyle = '#ffc21a';
+    ctx.lineWidth = 1.5;
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    pts.forEach((p, j) => { if (j === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]); });
     ctx.stroke();
   }
   ctx.shadowBlur = 0;
@@ -231,21 +265,21 @@ function paintJungle(ctx, w, r) {
   const g = ctx.createLinearGradient(-r, -r, r, r);
   g.addColorStop(0, w.light); g.addColorStop(0.5, w.base); g.addColorStop(1, w.dark);
   ctx.fillStyle = g; ctx.fillRect(-r, -r, r * 2, r * 2);
-  // Continents.
-  ctx.fillStyle = 'rgba(30,68,35,0.8)';
+  // Canopy blobs.
   const cr = mulberry32(31);
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 7; i++) {
+    ctx.fillStyle = i % 2 ? 'rgba(87,168,79,0.85)' : 'rgba(27,77,30,0.8)';
     ctx.beginPath();
-    ctx.ellipse((cr() - 0.5) * r * 1.2, (cr() - 0.5) * r * 1.2, r * (0.25 + cr() * 0.3), r * (0.15 + cr() * 0.2), cr() * 3, 0, Math.PI * 2);
+    ctx.ellipse((cr() - 0.5) * r * 1.3, (cr() - 0.5) * r * 1.3, r * (0.22 + cr() * 0.28), r * (0.14 + cr() * 0.18), cr() * 3, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-  ctx.lineWidth = 2.5;
-  for (let i = 0; i < 4; i++) {
-    ctx.beginPath();
-    ctx.arc(-r * 0.5 + i * r * 0.4, -r * 0.4 + (i % 2) * r * 0.6, r * 0.3, 0.5, Math.PI * 1.2);
-    ctx.stroke();
-  }
+  // River vein.
+  ctx.strokeStyle = '#8fd0ff';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.8, -r * 0.2);
+  ctx.bezierCurveTo(-r * 0.2, r * 0.1, r * 0.2, -r * 0.3, r * 0.9, r * 0.2);
+  ctx.stroke();
 }
 function paintRogue(ctx, w, r) {
   ctx.fillStyle = w.base; ctx.fillRect(-r, -r, r * 2, r * 2);
@@ -273,7 +307,7 @@ function drawPlanet(ctx, w, t) {
   glow.addColorStop(1, w.light + '00');
   ctx.fillStyle = glow;
   ctx.beginPath(); ctx.arc(0, 0, r * 1.28, 0, Math.PI * 2); ctx.fill();
-  // Rings behind and in front for the gas giant.
+  // Rings behind the planet for the gas giant.
   if (w.kind === 'ringed') {
     ctx.save();
     ctx.rotate(-0.32);
@@ -289,14 +323,37 @@ function drawPlanet(ctx, w, t) {
   ctx.save();
   ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.clip();
   PAINTERS[w.kind](ctx, w, r);
-  // Terminator: night falls on the far side from the star.
-  const term = ctx.createLinearGradient(-r, -r, r, r);
+  // Terminator: the star lights the top-right, night falls bottom-left.
+  const term = ctx.createLinearGradient(r, -r, -r, r);
   term.addColorStop(0, 'rgba(2,4,10,0)');
-  term.addColorStop(0.62, 'rgba(2,4,10,0.08)');
-  term.addColorStop(1, 'rgba(2,4,10,0.55)');
+  term.addColorStop(0.55, 'rgba(2,4,10,0.06)');
+  term.addColorStop(1, 'rgba(2,4,10,0.62)');
   ctx.fillStyle = term;
   ctx.fillRect(-r, -r, r * 2, r * 2);
+  // Ring shadow across the lit face for the gas giant.
+  if (w.kind === 'ringed') {
+    ctx.save();
+    ctx.rotate(-0.32);
+    ctx.fillStyle = 'rgba(4,6,12,0.30)';
+    ctx.fillRect(-r, r * 0.08, r * 2, r * 0.14);
+    ctx.restore();
+  }
   ctx.restore();
+  // Ash cloud drifting over Pyrel's limb, past the disc edge.
+  if (w.kind === 'volcanic') {
+    const ar = mulberry32(97);
+    ctx.save();
+    ctx.beginPath(); ctx.arc(0, 0, r * 1.12, 0, Math.PI * 2); ctx.clip();
+    for (let i = 0; i < 7; i++) {
+      const a = ar() * Math.PI * 2, d = ar() * r * 0.9;
+      ctx.fillStyle = 'rgba(107,114,128,0.32)';
+      ctx.beginPath();
+      ctx.ellipse(Math.cos(a) * d, Math.sin(a) * d, r * (0.25 + ar() * 0.25), r * (0.12 + ar() * 0.12), ar() * 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  // Rings in front of the planet for the gas giant.
   if (w.kind === 'ringed') {
     ctx.save();
     ctx.rotate(-0.32);
@@ -308,10 +365,15 @@ function drawPlanet(ctx, w, t) {
     ctx.beginPath(); ctx.ellipse(0, 0, r * 1.75, r * 0.4, 0, 0, Math.PI); ctx.stroke();
     ctx.restore();
   }
-  // Rim light on the star side.
-  ctx.strokeStyle = 'rgba(255,240,200,0.35)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.arc(0, 0, r, -Math.PI * 0.85, -Math.PI * 0.15); ctx.stroke();
+  // Atmosphere rim on the star side (top-right), glowing in the world's sky color.
+  ctx.strokeStyle = w.light;
+  ctx.globalAlpha = 0.55;
+  ctx.shadowColor = w.light;
+  ctx.shadowBlur = 12;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(0, 0, r, -Math.PI * 0.6, Math.PI * 0.15); ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = 1;
   ctx.restore();
 }
 
@@ -332,6 +394,12 @@ function drawStation(ctx, t) {
   for (let i = 0; i < 4; i++) {
     ctx.rotate(Math.PI / 2);
     ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -s.r); ctx.stroke();
+  }
+  // Warm window lights around the ring.
+  ctx.fillStyle = '#ffd166';
+  for (let i = 0; i < 3; i++) {
+    const a = 0.6 + i * 1.9;
+    ctx.beginPath(); ctx.arc(Math.cos(a) * s.r, Math.sin(a) * s.r, 2, 0, Math.PI * 2); ctx.fill();
   }
   ctx.fillStyle = '#e8f2fb';
   ctx.beginPath(); ctx.arc(0, 0, 8, 0, Math.PI * 2); ctx.fill();
@@ -370,20 +438,29 @@ function drawDerelict(ctx, t) {
   ctx.restore();
 }
 
-// --- The survey skiff: an angular hull, solar wings, engine glow when thrusting.
+// --- The survey skiff: a big angular hull, solar wings, warm engine glow.
+// Drawn ~3x the round-1 size so it reads as a ship, not a speck — the
+// brightest small object in every shot, with a thruster trail when burning.
 function drawShip(ctx, ship, t) {
   ctx.save();
   ctx.translate(ship.x, ship.y);
   ctx.rotate(ship.angle);
-  ctx.scale(1.35, 1.35);
-  // Engine glow.
+  ctx.scale(4, 4);
+  // Engine glow + thruster trail.
   if (ship.thrusting) {
+    for (let i = 0; i < 8; i++) {
+      ctx.globalAlpha = 0.5 - i * 0.055;
+      ctx.fillStyle = '#ffb020';
+      ctx.beginPath(); ctx.arc(-20 - i * 4.5, 0, 3.4 - i * 0.32, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
     const g = ctx.createRadialGradient(-14, 0, 0, -14, 0, 26);
-    g.addColorStop(0, 'rgba(120,200,255,0.9)');
-    g.addColorStop(1, 'rgba(120,200,255,0)');
+    g.addColorStop(0, 'rgba(255,176,32,0.95)');
+    g.addColorStop(0.5, 'rgba(255,120,40,0.45)');
+    g.addColorStop(1, 'rgba(255,120,40,0)');
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(-14, 0, 26, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#cfeaff';
+    ctx.fillStyle = '#ffd166';
     ctx.beginPath();
     ctx.moveTo(-12, -3); ctx.lineTo(-26 - Math.random() * 6, 0); ctx.lineTo(-12, 3);
     ctx.closePath(); ctx.fill();

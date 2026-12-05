@@ -3,22 +3,34 @@
 // game with one coherent mission state. Numbers progress logically across
 // the four shots: fuel 100 -> 88 -> 61 -> 22, day 1 -> 2 -> 4 -> 7,
 // discoveries 0 -> 3 -> 6 -> 9.
+//
+// Round-2 staging (deep dive §5): mechanics, names and numbers are UNCHANGED.
+// Only the composition moves: per-shot world overrides (position/radius) put
+// one focal planet per shot and keep every label clear of every other body.
 'use strict';
 
 function applyShot(n) {
   resetGame();
   state.log = [];
   if (n === 1) {
-    // Cover: the full system, ship home at Haven Ring, tanks full, day one.
-    state.ship = { x: 226, y: 362, vx: 0, vy: 0, angle: 0, thrusting: false };
+    // Cover: Karg dominates the right third; the Lantern is large in the
+    // foreground lower-left, engine lit, pointing at Karg; Haven Ring mid-left.
+    state.shotWorlds = {
+      karg: { x: 880, y: 300, r: 130 },
+      voss: { x: 700, y: 580, r: 40 },
+    };
+    state.ship = { x: 300, y: 500, vx: 0, vy: 0, angle: -0.33, thrusting: true };
     state.fuel = 100; state.day = 1; state.hour = 8;
     logLine('MISSION BRIEF — seven days, one tank of fuel, fourteen sites. Scan first. Fly second.');
     setMessage('CLICK A WORLD TO SET A COURSE · S TO SCAN · E TO SURVEY · R TO REFUEL', 60000);
   } else if (n === 2) {
     // Scan answered: three worlds mapped, three sites already found.
-    state.ship = { x: 372, y: 262, vx: 0, vy: 0, angle: -0.5, thrusting: false };
+    // The ship burns near Thessa with a visible trail; the scan pulse is out.
+    // Ship at (330,300), nose up-right: clear of Thessa's name/tag and clear
+    // of Haven Ring's outer ring.
+    state.ship = { x: 330, y: 300, vx: 0, vy: 0, angle: -0.7, thrusting: true };
     state.fuel = 88; state.day = 2; state.hour = 14;
-    state.scan = { x: 372, y: 262, r: 300, max: VEYL.scanRange };
+    state.scan = { x: 330, y: 300, r: 300, max: VEYL.scanRange };
     state.scanned.thessa = true; state.scanned.mirell = true; state.scanned.ondar = true;
     state.revealed.thessa = true; state.revealed.mirell = true; state.revealed.ondar = true;
     state.found['thessa/Ember Ruins'] = true;
@@ -31,8 +43,13 @@ function applyShot(n) {
     logLine('SCAN PING — 3 worlds mapped, hidden sites marked.');
     setMessage('SCAN ANSWERED — 3 WORLDS MAPPED · SITES MARKED', 60000);
   } else if (n === 3) {
-    // The hard call: Pyrel, storm active, unscanned, fuel at 61.
-    state.ship = { x: 752, y: 500, vx: 0, vy: 0, angle: 0.7, thrusting: false };
+    // The hard call: Pyrel BIG at left-center, fissures glowing under ash,
+    // storm halo around the approaching ship, Karg's ring top-right.
+    state.shotWorlds = {
+      pyrel: { x: 480, y: 470, r: 95 },
+      ondar: { x: 280, y: 560, r: 48 },
+    };
+    state.ship = { x: 660, y: 420, vx: 0, vy: 0, angle: 2.87, thrusting: true };
     state.fuel = 61; state.day = 4; state.hour = 9;
     state.discoveries = 6;
     state.scanned.thessa = true; state.scanned.mirell = true; state.scanned.karg = true;
@@ -53,7 +70,11 @@ function applyShot(n) {
     setMessage('PYREL — ASH STORM ACTIVE · LAND NOW: 18 FUEL + STORM RISK · OR SKIP AND KEEP 61 FUEL', 60000);
   } else if (n === 4) {
     // The payoff: nine of fourteen sites, day seven, tanks nearly dry.
-    state.ship = { x: 900, y: 640, vx: 0, vy: 0, angle: -0.4, thrusting: false };
+    // The report panel leaves the map visible at ~60% behind it, Karg and
+    // the ship in the uncovered right strip. Ship at (1140,655), nose
+    // up-right: clear of Nix's name/tag (end x=1065), of the derelict
+    // freighter, and of the log panel (ends y=536).
+    state.ship = { x: 1140, y: 655, vx: 0, vy: 0, angle: -0.4, thrusting: false };
     state.fuel = 22; state.day = 7; state.hour = 18;
     state.discoveries = 9;
     for (const w of WORLDS) { state.scanned[w.id] = true; state.revealed[w.id] = true; }

@@ -26,9 +26,32 @@ const state = {
   headline: 'SCAN FIRST. FLY SECOND.',
   subline: '7 WORLDS · 14 SITES · 3 FUEL STOPS · 7 DAYS',
   summary: null,  // filled when the mission ends
+  shotWorlds: {}, // per-shot staging overrides {worldId: {x, y, r}} — render only
 };
 
 function siteKey(worldId, siteName) { return worldId + '/' + siteName; }
+
+// A world's staged position/radius for this shot, or its live data.
+function shotWorld(w) {
+  const o = state.shotWorlds[w.id];
+  return o ? Object.assign({}, w, o) : w;
+}
+
+// Nearest world that still has an unfound site, with its burn cost.
+// Uses the staged position (shotWorld) so the readout matches what the
+// shot actually shows — in a staged Pyrel shot the next burn is Pyrel,
+// not a world sitting at its live coordinates off-frame.
+function nextTarget() {
+  let best = null, bestD = Infinity;
+  for (const w of WORLDS) {
+    if (w.sites.every((s) => state.found[siteKey(w.id, s.name)])) continue;
+    const sw = shotWorld(w);
+    const d = Math.hypot(sw.x - state.ship.x, sw.y - state.ship.y);
+    if (d < bestD) { bestD = d; best = sw; }
+  }
+  if (!best) return null;
+  return { name: best.name, cost: fuelCostFor(state.ship.x, state.ship.y, best.x, best.y) };
+}
 
 function logLine(text) {
   state.log.unshift({ day: state.day, hour: state.hour, text: text });
@@ -177,6 +200,7 @@ function resetGame() {
   state.discoveries = 0; state.found = {}; state.revealed = {}; state.scanned = {};
   state.log = []; state.autopilot = null; state.scan = null;
   state.nearWorld = null; state.nearStop = null; state.summary = null;
+  state.shotWorlds = {};
   logLine('MISSION BRIEF — seven days, one tank of fuel, fourteen sites. Scan first. Fly second.');
 }
 
@@ -226,12 +250,12 @@ function update(dt) {
     ship.vy += (ay / len) * 0.14;
     ship.angle = Math.atan2(ay, ax);
     state.fuel = Math.max(0, state.fuel - 0.35 * dt);
-    // Thruster particles.
+    // Thruster particles, from behind the (now much bigger) hull.
     for (let i = 0; i < 2; i++) {
       state.particles.push({
-        x: ship.x - Math.cos(ship.angle) * 14, y: ship.y - Math.sin(ship.angle) * 14,
+        x: ship.x - Math.cos(ship.angle) * 60, y: ship.y - Math.sin(ship.angle) * 60,
         vx: -Math.cos(ship.angle) * 1.6 + (Math.random() - 0.5), vy: -Math.sin(ship.angle) * 1.6 + (Math.random() - 0.5),
-        life: 22,
+        life: 30,
       });
     }
   }
@@ -284,28 +308,33 @@ function clockText() {
 function render(ctx, t) {
   drawBackground(ctx, t);
   drawStar(ctx, t);
-  for (const w of WORLDS) drawPlanet(ctx, w, t);
+  for (const w of WORLDS) drawPlanet(ctx, shotWorld(w), t);
   drawStation(ctx, t);
   drawDerelict(ctx, t);
 
-  // Revealed site markers. Worlds near the log panel mark their sites on the
-  // left side, so no label ever hides behind the panel or the headline.
+  // Revealed site markers, glowing with labels. Worlds near the log panel
+  // mark their sites on the left side, so no label ever hides behind the
+  // panel or the headline.
   for (const w of WORLDS) {
     if (!state.revealed[w.id]) continue;
-    const leftSide = w.x > 850;
+    const sw = shotWorld(w);
+    const leftSide = sw.x > 850;
     const angles = leftSide ? [Math.PI + 0.5, Math.PI - 0.5] : [-0.45, 0.75];
     w.sites.forEach((s, i) => {
       const a = angles[i];
-      const mx = w.x + Math.cos(a) * (w.r + 22);
-      const my = w.y + Math.sin(a) * (w.r + 22);
+      const mx = sw.x + Math.cos(a) * (sw.r + 22);
+      const my = sw.y + Math.sin(a) * (sw.r + 22);
       const done = state.found[siteKey(w.id, s.name)];
       ctx.fillStyle = done ? '#7fd08a' : '#ffd166';
+      ctx.shadowColor = done ? '#7fd08a' : '#ffd166';
+      ctx.shadowBlur = 8;
       ctx.save();
       ctx.translate(mx, my);
       ctx.rotate(Math.PI / 4);
       ctx.fillRect(-4, -4, 8, 8);
       ctx.restore();
-      ctx.font = 'bold 11px "Segoe UI", Arial, sans-serif';
+      ctx.shadowBlur = 0;
+      ctx.font = 'bold 12px "Segoe UI", Arial, sans-serif';
       ctx.fillStyle = done ? 'rgba(127,208,138,0.95)' : 'rgba(255,209,102,0.95)';
       if (leftSide) {
         ctx.textAlign = 'right';
@@ -330,59 +359,89 @@ function render(ctx, t) {
     ctx.setLineDash([]);
   }
 
-  // Scan pulse.
+  // Scan pulse: a visible expanding ring.
   if (state.scan) {
     const sc = state.scan;
-    ctx.strokeStyle = 'rgba(127,196,232,' + Math.max(0, 0.8 - sc.r / sc.max) + ')';
-    ctx.lineWidth = 2;
+    const a = Math.max(0, 0.9 - sc.r / sc.max);
+    ctx.strokeStyle = 'rgba(127,196,232,' + a + ')';
+    ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(sc.x, sc.y, sc.r, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(127,196,232,' + (a * 0.5) + ')';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(sc.x, sc.y, sc.r * 0.7, 0, Math.PI * 2); ctx.stroke();
     ctx.fillStyle = 'rgba(127,196,232,0.08)';
     ctx.beginPath(); ctx.arc(sc.x, sc.y, sc.r, 0, Math.PI * 2); ctx.fill();
   }
 
   // Thruster particles.
   for (const p of state.particles) {
-    ctx.globalAlpha = Math.max(0, p.life / 22);
+    ctx.globalAlpha = Math.max(0, p.life / 30);
     ctx.fillStyle = '#9fd8ff';
-    ctx.beginPath(); ctx.arc(p.x, p.y, 2, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2); ctx.fill();
   }
   ctx.globalAlpha = 1;
 
+  // Scan bubble around the ship while a scan is out.
+  if (state.scan) {
+    ctx.strokeStyle = 'rgba(125,255,176,0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(state.ship.x, state.ship.y, 36, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(125,255,176,0.05)';
+    ctx.beginPath(); ctx.arc(state.ship.x, state.ship.y, 36, 0, Math.PI * 2); ctx.fill();
+  }
+  // Storm-warning halo: approaching a hazard world unscanned.
+  if (state.nearWorld && state.nearWorld.hazard && !state.scanned[state.nearWorld.id]) {
+    ctx.strokeStyle = 'rgba(255,138,106,0.85)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath(); ctx.arc(state.ship.x, state.ship.y, 52, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
   drawShip(ctx, state.ship, t);
 
-  // --- HUD: top bar.
-  panel(ctx, 8, 8, 1264, 46);
+  // --- HUD: top bar. Numbers ~20% larger than round 1 so they hold at
+  // contact-sheet size; the fuel bar carries the next-target readout.
+  panel(ctx, 8, 8, 1264, 50);
   ctx.textAlign = 'left';
   ctx.fillStyle = '#dfeefc';
-  ctx.font = 'bold 17px "Segoe UI", Arial, sans-serif';
+  ctx.font = 'bold 20px "Segoe UI", Arial, sans-serif';
   ctx.fillText('VEYL REACH', 22, 30);
   ctx.fillStyle = '#7fa8c8';
-  ctx.font = '13px "Segoe UI", Arial, sans-serif';
-  ctx.fillText('SSV LANTERN · SURVEYOR-1', 22, 46);
+  ctx.font = '15px "Segoe UI", Arial, sans-serif';
+  ctx.fillText('SSV LANTERN · SURVEYOR-1', 22, 48);
   // Fuel.
   ctx.fillStyle = '#7fa8c8';
-  ctx.font = 'bold 12px "Segoe UI", Arial, sans-serif';
+  ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
   ctx.fillText('FUEL', 560, 24);
   ctx.fillStyle = 'rgba(255,255,255,0.14)';
   ctx.fillRect(560, 30, 170, 10);
   ctx.fillStyle = fuelColor(state.fuel);
   ctx.fillRect(560, 30, 170 * (state.fuel / VEYL.fuelMax), 10);
   ctx.fillStyle = '#dfeefc';
-  ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
+  ctx.font = 'bold 17px "Segoe UI", Arial, sans-serif';
   ctx.fillText(Math.round(state.fuel) + '', 736, 40);
+  if (state.mode === 'map') {
+    const nt = nextTarget();
+    if (nt) {
+      ctx.fillStyle = '#9fc6e2';
+      ctx.font = 'bold 11px "Segoe UI", Arial, sans-serif';
+      ctx.fillText('NEXT: ' + nt.name + ' · ' + nt.cost + ' FUEL', 560, 55);
+    }
+  }
   // Clock.
   ctx.fillStyle = '#7fa8c8';
-  ctx.font = 'bold 12px "Segoe UI", Arial, sans-serif';
+  ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
   ctx.fillText('MISSION CLOCK', 800, 24);
   ctx.fillStyle = '#dfeefc';
-  ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
+  ctx.font = 'bold 17px "Segoe UI", Arial, sans-serif';
   ctx.fillText(clockText(), 800, 40);
   // Discoveries.
   ctx.fillStyle = '#7fa8c8';
-  ctx.font = 'bold 12px "Segoe UI", Arial, sans-serif';
+  ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
   ctx.fillText('SITES FOUND', 1060, 24);
   ctx.fillStyle = '#ffd166';
-  ctx.font = 'bold 16px "Segoe UI", Arial, sans-serif';
+  ctx.font = 'bold 19px "Segoe UI", Arial, sans-serif';
   ctx.fillText(state.discoveries + ' / 14', 1060, 41);
 
   // --- Headline: the signature mechanic, big and quotable.
@@ -390,10 +449,10 @@ function render(ctx, t) {
   ctx.fillStyle = 'rgba(6,14,26,0.55)';
   ctx.fillRect(330, 62, 620, 62);
   ctx.fillStyle = '#f2f7ff';
-  ctx.font = 'bold 30px "Segoe UI", Arial, sans-serif';
+  ctx.font = 'bold 32px "Segoe UI", Arial, sans-serif';
   ctx.fillText(state.headline, 640, 92);
   ctx.fillStyle = '#9fc6e2';
-  ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
+  ctx.font = 'bold 16px "Segoe UI", Arial, sans-serif';
   ctx.fillText(state.subline, 640, 114);
 
   // --- Discovery log, right side.
@@ -424,19 +483,20 @@ function render(ctx, t) {
   // --- Bottom-left: world labels under each planet + prompts.
   ctx.textAlign = 'center';
   for (const w of WORLDS) {
+    const sw = shotWorld(w);
     ctx.font = 'bold 13px "Segoe UI", Arial, sans-serif';
     ctx.fillStyle = '#e8f2fb';
-    ctx.fillText(w.name, w.x, w.y + w.r + 18);
+    ctx.fillText(sw.name, sw.x, sw.y + sw.r + 18);
     ctx.font = '11px "Segoe UI", Arial, sans-serif';
     ctx.fillStyle = '#8fb4d2';
-    ctx.fillText(w.tag, w.x, w.y + w.r + 33);
-    if (w.fuelStop) {
+    ctx.fillText(sw.tag, sw.x, sw.y + sw.r + 33);
+    if (sw.fuelStop) {
       ctx.fillStyle = '#7fd08a';
-      ctx.fillText('FUEL STOP', w.x, w.y + w.r + 47);
+      ctx.fillText('FUEL STOP', sw.x, sw.y + sw.r + 47);
     }
-    if (w.hazard && !state.scanned[w.id]) {
+    if (sw.hazard && !state.scanned[sw.id]) {
       ctx.fillStyle = '#ff8a6a';
-      ctx.fillText('⚠ ' + w.hazard.name, w.x, w.y + w.r + 47);
+      ctx.fillText('⚠ ' + sw.hazard.name, sw.x, sw.y + sw.r + 47);
     }
   }
   ctx.fillStyle = '#e8f2fb';
@@ -446,70 +506,77 @@ function render(ctx, t) {
   ctx.font = '11px "Segoe UI", Arial, sans-serif';
   ctx.fillText('FUEL STOP · HOME', STATION.x, STATION.y + STATION.r + 59);
 
-  // --- Bottom bar: prompt / message.
-  if (state.message && performance.now() < state.messageUntil) {
-    panel(ctx, 240, 664, 800, 40);
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffd166';
-    ctx.font = 'bold 15px "Segoe UI", Arial, sans-serif';
-    ctx.fillText(state.message, 640, 689);
-  } else if (state.nearWorld) {
-    const w = state.nearWorld;
-    panel(ctx, 240, 664, 800, 40);
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#dfeefc';
-    ctx.font = 'bold 15px "Segoe UI", Arial, sans-serif';
-    let prompt = 'NEAR ' + w.name + ' — PRESS E TO SURVEY (6 HOURS)';
-    if (w.hazard && !state.scanned[w.id]) prompt += ' · ' + w.hazard.name + ' ACTIVE: +8 FUEL IF UNSCANNED';
-    if (w.fuelStop) prompt += ' · R TO REFUEL';
-    ctx.fillText(prompt, 640, 689);
-  } else if (state.nearStop) {
-    panel(ctx, 240, 664, 800, 40);
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#dfeefc';
-    ctx.font = 'bold 15px "Segoe UI", Arial, sans-serif';
-    ctx.fillText('AT ' + state.nearStop.toUpperCase() + ' — PRESS R TO REFUEL (+40 FUEL, 4 HOURS)', 640, 689);
-  } else {
-    ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(160,190,220,0.85)';
-    ctx.font = '13px "Segoe UI", Arial, sans-serif';
-    ctx.fillText('CLICK A WORLD TO SET A COURSE · S TO SCAN · E TO SURVEY · R TO REFUEL', 640, 690);
+  // --- Bottom bar: prompt / message. Hidden in summary mode — the report
+  // panel is the content there, and the bar would only cover the ship.
+  if (state.mode !== 'summary') {
+    if (state.message && performance.now() < state.messageUntil) {
+      panel(ctx, 240, 664, 800, 40);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffd166';
+      ctx.font = 'bold 16px "Segoe UI", Arial, sans-serif';
+      ctx.fillText(state.message, 640, 689);
+    } else if (state.nearWorld) {
+      const w = state.nearWorld;
+      panel(ctx, 240, 664, 800, 40);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#dfeefc';
+      ctx.font = 'bold 16px "Segoe UI", Arial, sans-serif';
+      let prompt = 'NEAR ' + w.name + ' — PRESS E TO SURVEY (6 HOURS)';
+      if (w.hazard && !state.scanned[w.id]) prompt += ' · ' + w.hazard.name + ' ACTIVE: +8 FUEL IF UNSCANNED';
+      if (w.fuelStop) prompt += ' · R TO REFUEL';
+      ctx.fillText(prompt, 640, 689);
+    } else if (state.nearStop) {
+      panel(ctx, 240, 664, 800, 40);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#dfeefc';
+      ctx.font = 'bold 16px "Segoe UI", Arial, sans-serif';
+      ctx.fillText('AT ' + state.nearStop.toUpperCase() + ' — PRESS R TO REFUEL (+40 FUEL, 4 HOURS)', 640, 689);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(160,190,220,0.6)';
+      ctx.font = '11px "Segoe UI", Arial, sans-serif';
+      ctx.fillText('CLICK A WORLD TO SET A COURSE · S TO SCAN · E TO SURVEY · R TO REFUEL', 640, 690);
+    }
   }
 
-  // --- Summary overlay.
+  // --- Summary overlay: NO full dim. The map stays visible at ~60%
+  // brightness behind a report panel on the left two thirds; Karg and the
+  // ship show in the uncovered right strip. The panel starts below the
+  // headline band (ends y=124) so the subline never ghosts through it.
   if (state.mode === 'summary' && state.summary) {
-    ctx.fillStyle = 'rgba(3,6,12,0.82)';
+    ctx.fillStyle = 'rgba(3,6,12,0.40)';
     ctx.fillRect(0, 0, 1280, 720);
-    panel(ctx, 290, 120, 700, 480);
+    panel(ctx, 40, 130, 820, 490);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#f2f7ff';
     ctx.font = 'bold 34px "Segoe UI", Arial, sans-serif';
-    ctx.fillText('SURVEY COMPLETE', 640, 180);
+    ctx.fillText('SURVEY COMPLETE', 450, 192);
     ctx.fillStyle = '#9fc6e2';
     ctx.font = 'bold 15px "Segoe UI", Arial, sans-serif';
-    ctx.fillText(state.summary.found + ' OF 14 SITES · ' + state.summary.worlds + ' OF 7 WORLDS VISITED · ' + state.summary.fuel + ' FUEL LEFT', 640, 210);
+    ctx.fillText(state.summary.found + ' OF 14 SITES · ' + state.summary.worlds + ' OF 7 WORLDS VISITED · ' + state.summary.fuel + ' FUEL LEFT', 450, 222);
     ctx.strokeStyle = 'rgba(255,209,102,0.5)';
-    ctx.beginPath(); ctx.moveTo(340, 230); ctx.lineTo(940, 230); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(90, 240); ctx.lineTo(810, 240); ctx.stroke();
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 15px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('BEST FIND: RING SHEPHERDS (KARG) — ICE-MOON CHAIN HERDING THE OUTER RING', 450, 268);
     ctx.textAlign = 'left';
-    ctx.font = '13px "Segoe UI", Arial, sans-serif';
-    let sy = 276;
     ctx.fillStyle = '#ffd166';
     ctx.font = 'bold 13px "Segoe UI", Arial, sans-serif';
-    ctx.fillText('WHAT THE LANTERN FOUND', 330, sy);
-    sy += 24;
+    ctx.fillText('WHAT THE LANTERN FOUND', 80, 302);
+    let sy = 326;
     ctx.font = '13px "Segoe UI", Arial, sans-serif';
     for (const entry of state.log.slice(0, 10)) {
       ctx.fillStyle = '#7fa8c8';
-      ctx.fillText('D' + entry.day, 330, sy);
+      ctx.fillText('D' + entry.day, 80, sy);
       ctx.fillStyle = '#dfeefc';
-      wrapText(ctx, entry.text, 366, sy, 560, 17);
+      wrapText(ctx, entry.text, 116, sy, 700, 17);
       sy += 26;
-      if (sy > 540) break;
+      if (sy > 560) break;
     }
     ctx.textAlign = 'center';
     ctx.fillStyle = '#8fb4d2';
     ctx.font = '13px "Segoe UI", Arial, sans-serif';
-    ctx.fillText('PRESS ENTER TO FLY AGAIN', 640, 578);
+    ctx.fillText('PRESS ENTER TO FLY AGAIN', 450, 610);
   }
 }
 
