@@ -4,10 +4,15 @@
 <meta charset="utf-8">
 <title>Veyl Reach — Deep-Space Survey</title>
 <link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports": {"three": "./vendor/three.min.js"}}</script>
 </head>
 <body>
 <div id="stage">
-  <canvas id="game" width="1280" height="720"></canvas>
+  <div id="viewport">
+    <canvas id="bg" width="1280" height="720"></canvas>
+    <canvas id="gl" width="1280" height="720"></canvas>
+    <canvas id="game" width="1280" height="720"></canvas>
+  </div>
   <div id="hint">WASD / arrows — thrust &nbsp;·&nbsp; CLICK a world — set course &nbsp;·&nbsp; S — scan &nbsp;·&nbsp; E — survey &nbsp;·&nbsp; R — refuel at a stop</div>
 </div>
 <script src="src/data.js"></script>
@@ -15,5 +20,6 @@
 <script src="src/game.js"></script>
 <script src="src/shots.js"></script>
 <script src="src/main.js"></script>
+<script type="module" src="src/planets3d.js"></script>
 </body>
 </html>

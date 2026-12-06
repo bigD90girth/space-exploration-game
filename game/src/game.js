@@ -343,10 +343,16 @@ function drawLabelBlock(ctx, cx, topY, lines) {
 }
 
 // --- render --------------------------------------------------------------
-function render(ctx, t) {
+// The 2D overlay render: station, derelict, markers, ship, HUD, log,
+// labels, summary. The background lives on the #bg canvas (see
+// renderBackground below) and the planets on the WebGL canvas
+// (planets3d.js) — this canvas paints only what sits in front of the worlds.
+function renderBackground(ctx, t) {
   drawBackground(ctx, t);
   drawStar(ctx, t);
-  for (const w of WORLDS) drawPlanet(ctx, shotWorld(w), t);
+}
+
+function render(ctx, t) {
   drawStation(ctx, t);
   drawDerelict(ctx, t);
 
