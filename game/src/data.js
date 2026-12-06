@@ -72,7 +72,7 @@ const WORLDS = [
     ],
   },
   {
-    id: 'nix', name: 'NIX', kind: 'rogue', x: 1012, y: 604, r: 26,
+    id: 'nix', name: 'NIX', kind: 'rogue', x: 1012, y: 590, r: 26,
     tag: 'ROGUE MOON', base: '#6b7280', dark: '#4b5563', light: '#b9bec8',
     sites: [
       { name: 'Derelict Hull', note: 'a freighter, cold, door open' },

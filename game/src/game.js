@@ -290,7 +290,7 @@ function update(dt) {
 
 // --- HUD helpers ---------------------------------------------------------
 function panel(ctx, x, y, w, h) {
-  ctx.fillStyle = 'rgba(6,14,26,0.78)';
+  ctx.fillStyle = 'rgba(6,14,26,0.86)';
   ctx.fillRect(x, y, w, h);
   ctx.strokeStyle = 'rgba(120,180,230,0.35)';
   ctx.lineWidth = 1;
@@ -304,6 +304,44 @@ function clockText() {
   return 'DAY ' + state.day + ' OF 7 · ' + h + ':00';
 }
 
+// A rounded-rect path, for label pills (ctx.roundRect is not in every build).
+function roundRectPath(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.arcTo(x + w, y, x + w, y + r, r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+  ctx.lineTo(x + r, y + h);
+  ctx.arcTo(x, y + h, x, y + h - r, r);
+  ctx.lineTo(x, y + r);
+  ctx.arcTo(x, y, x + r, y, r);
+  ctx.closePath();
+}
+
+// A centered block of label lines on a dark pill, so text stays legible over
+// planets, rings and nebulae at contact-sheet size. `lines` is
+// [{text, font, color, h}]; the pill sizes itself to the widest line.
+function drawLabelBlock(ctx, cx, topY, lines) {
+  let wMax = 0;
+  for (const ln of lines) { ctx.font = ln.font; wMax = Math.max(wMax, ctx.measureText(ln.text).width); }
+  const lh = lines.reduce((a, ln) => a + ln.h, 0);
+  ctx.fillStyle = 'rgba(5,10,20,0.72)';
+  roundRectPath(ctx, cx - (wMax + 14) / 2, topY, wMax + 14, lh + 8, 6);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(120,180,230,0.22)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  let y = topY + 4;
+  ctx.textAlign = 'center';
+  for (const ln of lines) {
+    ctx.font = ln.font;
+    ctx.fillStyle = ln.color;
+    ctx.fillText(ln.text, cx, y + ln.h - 3);
+    y += ln.h;
+  }
+}
+
 // --- render --------------------------------------------------------------
 function render(ctx, t) {
   drawBackground(ctx, t);
@@ -312,21 +350,32 @@ function render(ctx, t) {
   drawStation(ctx, t);
   drawDerelict(ctx, t);
 
-  // Revealed site markers, glowing with labels. Worlds near the log panel
-  // mark their sites on the left side, so no label ever hides behind the
-  // panel or the headline.
+  // Revealed site markers, glowing diamonds with pill-backed labels.
+  // Placement overrides keep labels clear of rings and other worlds:
+  // Karg's markers dodge its rings (top-right / bottom-left, wide offset),
+  // Pyrel's sit on its empty left side, Ondar's first marker swings left
+  // so it never sits on Pyrel's disc in the staged Pyrel shot.
+  const SITE_SPOTS = {
+    karg: { off: 44, spots: [[-1.2, 'left'], [Math.PI - 0.6, 'right']] },
+    pyrel: { off: 22, spots: [[Math.PI + 0.5, 'right'], [Math.PI - 0.5, 'right']] },
+    ondar: { off: 22, spots: [[Math.PI + 0.4, 'right'], [Math.PI - 0.4, 'right']] },
+  };
   for (const w of WORLDS) {
     if (!state.revealed[w.id]) continue;
     const sw = shotWorld(w);
-    const leftSide = sw.x > 850;
-    const angles = leftSide ? [Math.PI + 0.5, Math.PI - 0.5] : [-0.45, 0.75];
+    const cfg = SITE_SPOTS[w.id];
+    const spots = cfg ? cfg.spots : (sw.x > 850
+      ? [[Math.PI + 0.5, 'right'], [Math.PI - 0.5, 'right']]
+      : [[-0.45, 'left'], [0.75, 'left']]);
+    const off = (cfg ? cfg.off : 22) + sw.r;
     w.sites.forEach((s, i) => {
-      const a = angles[i];
-      const mx = sw.x + Math.cos(a) * (sw.r + 22);
-      const my = sw.y + Math.sin(a) * (sw.r + 22);
+      const a = spots[i][0], side = spots[i][1];
+      const mx = sw.x + Math.cos(a) * off;
+      const my = sw.y + Math.sin(a) * off;
       const done = state.found[siteKey(w.id, s.name)];
-      ctx.fillStyle = done ? '#7fd08a' : '#ffd166';
-      ctx.shadowColor = done ? '#7fd08a' : '#ffd166';
+      const col = done ? '#7fd08a' : '#ffd166';
+      ctx.fillStyle = col;
+      ctx.shadowColor = col;
       ctx.shadowBlur = 8;
       ctx.save();
       ctx.translate(mx, my);
@@ -334,15 +383,16 @@ function render(ctx, t) {
       ctx.fillRect(-4, -4, 8, 8);
       ctx.restore();
       ctx.shadowBlur = 0;
+      const label = s.name.toUpperCase();
       ctx.font = 'bold 12px "Segoe UI", Arial, sans-serif';
+      const tw = ctx.measureText(label).width;
+      const tx = side === 'right' ? mx - 9 - tw : mx + 9;
+      ctx.fillStyle = 'rgba(5,10,20,0.72)';
+      roundRectPath(ctx, tx - 4, my - 9, tw + 8, 17, 5);
+      ctx.fill();
       ctx.fillStyle = done ? 'rgba(127,208,138,0.95)' : 'rgba(255,209,102,0.95)';
-      if (leftSide) {
-        ctx.textAlign = 'right';
-        ctx.fillText(s.name.toUpperCase(), mx - 9, my + 4);
-      } else {
-        ctx.textAlign = 'left';
-        ctx.fillText(s.name.toUpperCase(), mx + 9, my + 4);
-      }
+      ctx.textAlign = 'left';
+      ctx.fillText(label, tx, my + 4);
     });
   }
 
@@ -480,31 +530,23 @@ function render(ctx, t) {
     if (ly > 520) break;
   }
 
-  // --- Bottom-left: world labels under each planet + prompts.
+  // --- World labels under each planet, on dark pills so they stay legible
+  // over planets, rings and nebulae at contact-sheet size.
   ctx.textAlign = 'center';
   for (const w of WORLDS) {
     const sw = shotWorld(w);
-    ctx.font = 'bold 13px "Segoe UI", Arial, sans-serif';
-    ctx.fillStyle = '#e8f2fb';
-    ctx.fillText(sw.name, sw.x, sw.y + sw.r + 18);
-    ctx.font = '11px "Segoe UI", Arial, sans-serif';
-    ctx.fillStyle = '#8fb4d2';
-    ctx.fillText(sw.tag, sw.x, sw.y + sw.r + 33);
-    if (sw.fuelStop) {
-      ctx.fillStyle = '#7fd08a';
-      ctx.fillText('FUEL STOP', sw.x, sw.y + sw.r + 47);
-    }
-    if (sw.hazard && !state.scanned[sw.id]) {
-      ctx.fillStyle = '#ff8a6a';
-      ctx.fillText('⚠ ' + sw.hazard.name, sw.x, sw.y + sw.r + 47);
-    }
+    const lines = [
+      { text: sw.name, font: 'bold 13px "Segoe UI", Arial, sans-serif', color: '#e8f2fb', h: 16 },
+      { text: sw.tag, font: '11px "Segoe UI", Arial, sans-serif', color: '#8fb4d2', h: 14 },
+    ];
+    if (sw.fuelStop) lines.push({ text: 'FUEL STOP', font: '11px "Segoe UI", Arial, sans-serif', color: '#7fd08a', h: 14 });
+    if (sw.hazard && !state.scanned[sw.id]) lines.push({ text: '⚠ ' + sw.hazard.name, font: '11px "Segoe UI", Arial, sans-serif', color: '#ff8a6a', h: 14 });
+    drawLabelBlock(ctx, sw.x, sw.y + sw.r + 1, lines);
   }
-  ctx.fillStyle = '#e8f2fb';
-  ctx.font = 'bold 13px "Segoe UI", Arial, sans-serif';
-  ctx.fillText('HAVEN RING', STATION.x, STATION.y + STATION.r + 44);
-  ctx.fillStyle = '#7fd08a';
-  ctx.font = '11px "Segoe UI", Arial, sans-serif';
-  ctx.fillText('FUEL STOP · HOME', STATION.x, STATION.y + STATION.r + 59);
+  drawLabelBlock(ctx, STATION.x, STATION.y + STATION.r + 27, [
+    { text: 'HAVEN RING', font: 'bold 13px "Segoe UI", Arial, sans-serif', color: '#e8f2fb', h: 16 },
+    { text: 'FUEL STOP · HOME', font: '11px "Segoe UI", Arial, sans-serif', color: '#7fd08a', h: 14 },
+  ]);
 
   // --- Bottom bar: prompt / message. Hidden in summary mode — the report
   // panel is the content there, and the bar would only cover the ship.
@@ -532,51 +574,54 @@ function render(ctx, t) {
       ctx.font = 'bold 16px "Segoe UI", Arial, sans-serif';
       ctx.fillText('AT ' + state.nearStop.toUpperCase() + ' — PRESS R TO REFUEL (+40 FUEL, 4 HOURS)', 640, 689);
     } else {
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(160,190,220,0.6)';
-      ctx.font = '11px "Segoe UI", Arial, sans-serif';
-      ctx.fillText('CLICK A WORLD TO SET A COURSE · S TO SCAN · E TO SURVEY · R TO REFUEL', 640, 690);
+      // No persistent help line: the message bar above carries the prompts,
+      // and the grey line only duplicated it at contact-sheet size.
     }
   }
 
   // --- Summary overlay: NO full dim. The map stays visible at ~60%
-  // brightness behind a report panel on the left two thirds; Karg and the
-  // ship show in the uncovered right strip. The panel starts below the
-  // headline band (ends y=124) so the subline never ghosts through it.
+  // brightness behind a COMPACT report panel on the left half; Karg and the
+  // ship show in the uncovered right strip. The panel carries the tally, the
+  // best find, three final-day highlights and the fuel ledger — never the
+  // full found-list (the discovery log already has it).
   if (state.mode === 'summary' && state.summary) {
     ctx.fillStyle = 'rgba(3,6,12,0.40)';
     ctx.fillRect(0, 0, 1280, 720);
-    panel(ctx, 40, 130, 820, 490);
+    panel(ctx, 40, 130, 640, 370);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#f2f7ff';
     ctx.font = 'bold 34px "Segoe UI", Arial, sans-serif';
-    ctx.fillText('SURVEY COMPLETE', 450, 192);
+    ctx.fillText('SURVEY COMPLETE', 360, 192);
     ctx.fillStyle = '#9fc6e2';
     ctx.font = 'bold 15px "Segoe UI", Arial, sans-serif';
-    ctx.fillText(state.summary.found + ' OF 14 SITES · ' + state.summary.worlds + ' OF 7 WORLDS VISITED · ' + state.summary.fuel + ' FUEL LEFT', 450, 222);
+    ctx.fillText(state.summary.found + ' OF 14 SITES · ' + state.summary.worlds + ' OF 7 WORLDS VISITED · ' + state.summary.fuel + ' FUEL LEFT', 360, 222);
     ctx.strokeStyle = 'rgba(255,209,102,0.5)';
-    ctx.beginPath(); ctx.moveTo(90, 240); ctx.lineTo(810, 240); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(90, 240); ctx.lineTo(630, 240); ctx.stroke();
     ctx.fillStyle = '#ffd166';
-    ctx.font = 'bold 15px "Segoe UI", Arial, sans-serif';
-    ctx.fillText('BEST FIND: RING SHEPHERDS (KARG) — ICE-MOON CHAIN HERDING THE OUTER RING', 450, 268);
+    ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('BEST FIND: RING SHEPHERDS (KARG) — ICE-MOON CHAIN HERDING THE OUTER RING', 360, 268);
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffd166';
     ctx.font = 'bold 13px "Segoe UI", Arial, sans-serif';
-    ctx.fillText('WHAT THE LANTERN FOUND', 80, 302);
-    let sy = 326;
+    ctx.fillText('THE FINAL DAY', 80, 302);
     ctx.font = '13px "Segoe UI", Arial, sans-serif';
-    for (const entry of state.log.slice(0, 10)) {
-      ctx.fillStyle = '#7fa8c8';
-      ctx.fillText('D' + entry.day, 80, sy);
-      ctx.fillStyle = '#dfeefc';
-      wrapText(ctx, entry.text, 116, sy, 700, 17);
-      sy += 26;
-      if (sy > 560) break;
-    }
+    ctx.fillStyle = '#dfeefc';
+    const highlights = [
+      'ASH VENT (PYREL) — a vent field that breathes on a clock',
+      'MAGMA FALLS (PYREL) — rivers of melt under a black crust',
+      'DERELICT HULL (NIX) — a freighter, cold, door open',
+    ];
+    let hy = 326;
+    for (const h of highlights) { ctx.fillText('◆ ' + h, 80, hy); hy += 24; }
+    ctx.strokeStyle = 'rgba(255,209,102,0.5)';
+    ctx.beginPath(); ctx.moveTo(90, 412); ctx.lineTo(630, 412); ctx.stroke();
+    ctx.fillStyle = '#9fc6e2';
+    ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
     ctx.textAlign = 'center';
+    ctx.fillText('FUEL LEDGER — 100 → 78 → 45 → 18 · ONE REFUEL AT MIRELL', 360, 440);
     ctx.fillStyle = '#8fb4d2';
     ctx.font = '13px "Segoe UI", Arial, sans-serif';
-    ctx.fillText('PRESS ENTER TO FLY AGAIN', 450, 610);
+    ctx.fillText('PRESS ENTER TO FLY AGAIN', 360, 478);
   }
 }
 
